@@ -1,0 +1,307 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isGroupMember(groupId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/groups/$(groupId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids;
+    }
+
+    function isGroupLeader(groupId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/groups/$(groupId)) &&
+        get(/databases/$(database)/documents/groups/$(groupId)).data.leaderId == request.auth.uid;
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('vehicleLabel' in data) || (data.vehicleLabel is string && data.vehicleLabel.size() <= 60)) &&
+        (!('avatarInitials' in data) || (data.avatarInitials is string && data.avatarInitials.size() <= 4)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConvoyGroup(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 12 && data.code.matches('^[A-Z0-9]+$') &&
+        data.leaderId is string && data.leaderId.size() >= 1 && data.leaderId.size() <= 128 &&
+        data.leaderName is string && data.leaderName.size() >= 1 && data.leaderName.size() <= 60 &&
+        data.destinationName is string && data.destinationName.size() <= 100 &&
+        data.destinationLat is number && data.destinationLat >= -90 && data.destinationLat <= 90 &&
+        data.destinationLng is number && data.destinationLng >= -180 && data.destinationLng <= 180 &&
+        data.status in ['ACTIVE', 'COMPLETED'] &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+        data.memberUids[0] is string &&
+        data.memberCount is int && data.memberCount == data.memberUids.size() &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConvoyMember(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.role in ['LEADER', 'SWEEPER', 'MEMBER'] &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('vehicleLabel' in data) || (data.vehicleLabel is string && data.vehicleLabel.size() <= 60)) &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 350 &&
+        data.heading is number && data.heading >= 0 && data.heading <= 360 &&
+        data.batteryPercent is int && data.batteryPercent >= 0 && data.batteryPercent <= 100 &&
+        data.online is bool &&
+        isValidTimestamp(data.lastSeenAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGroupMessage(data) {
+      return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        data.kind in ['TEXT', 'LOCATION', 'ALARM', 'SYSTEM'] &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDirectMessage(data) {
+      return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128 &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60 &&
+        data.participantUids is list && data.participantUids.size() == 2 &&
+        data.senderId in data.participantUids &&
+        data.recipientId in data.participantUids &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidConvoyAlarm(data) {
+      return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        data.reason in ['TERTINGGAL', 'MOGOK', 'DARURAT', 'ISTIRAHAT', 'CUSTOM'] &&
+        data.note is string && data.note.size() <= 200 &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        data.status in ['ACTIVE', 'RESOLVED'] &&
+        (!('resolvedByName' in data) || (data.resolvedByName is string && data.resolvedByName.size() <= 60)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 1. USERS (STRICTLY OWNER-ONLY PII PROTECTION) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['displayName', 'phone', 'vehicleLabel', 'avatarInitials', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'vehicleLabel', 'avatarInitials', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 2. CONVOY GROUPS ---
+    match /groups/{groupId} {
+      // Exact code lookup allowed for signed-in users so riders can preview & join by code
+      allow get: if isSignedIn() && isValidId(groupId);
+      // List strictly scoped to groups containing the signed-in user
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+        isValidId(groupId) &&
+        incoming().keys().hasAll(['name', 'code', 'leaderId', 'leaderName', 'destinationName', 'destinationLat', 'destinationLng', 'status', 'memberUids', 'memberCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'code', 'leaderId', 'leaderName', 'destinationName', 'destinationLat', 'destinationLng', 'status', 'memberUids', 'memberCount', 'createdAt', 'updatedAt']) &&
+        isValidConvoyGroup(incoming()) &&
+        incoming().code == groupId &&
+        incoming().leaderId == request.auth.uid &&
+        incoming().status == 'ACTIVE' &&
+        incoming().memberUids.size() == 1 &&
+        incoming().memberUids[0] == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(groupId) &&
+        isValidConvoyGroup(incoming()) &&
+        existing().status == 'ACTIVE' &&
+        incoming().leaderId == existing().leaderId &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Action 1: Join group (add only self)
+          (
+            !(request.auth.uid in existing().memberUids) &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberCount', 'updatedAt'])
+          ) ||
+          // Action 2: Leave group (non-leader removes only self)
+          (
+            request.auth.uid in existing().memberUids &&
+            request.auth.uid != existing().leaderId &&
+            !(request.auth.uid in incoming().memberUids) &&
+            incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+            existing().memberUids.hasAll(incoming().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberCount', 'updatedAt'])
+          ) ||
+          // Action 3: Leader edits metadata / destination / completes trip
+          (
+            request.auth.uid == existing().leaderId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'destinationName', 'destinationLat', 'destinationLng', 'status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(groupId) && existing().leaderId == request.auth.uid;
+
+      // --- 3. GROUP MEMBERS (LIVE TELEMETRY & ROLES) ---
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(memberUid) && isGroupMember(groupId);
+        allow list: if isSignedIn() && isGroupMember(groupId);
+
+        allow create: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(memberUid) &&
+          request.auth.uid == memberUid &&
+          incoming().keys().hasAll(['uid', 'displayName', 'role', 'latitude', 'longitude', 'speedKmh', 'heading', 'batteryPercent', 'online', 'lastSeenAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['uid', 'displayName', 'role', 'phone', 'vehicleLabel', 'latitude', 'longitude', 'speedKmh', 'heading', 'batteryPercent', 'online', 'lastSeenAt', 'updatedAt']) &&
+          isValidConvoyMember(incoming()) &&
+          incoming().uid == request.auth.uid &&
+          isGroupMember(groupId) &&
+          (incoming().role != 'LEADER' || isGroupLeader(groupId));
+
+        allow update: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(memberUid) &&
+          isValidConvoyMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          isGroupMember(groupId) &&
+          (
+            // Member updates own telemetry / profile / role (non-leader cannot self-promote to LEADER)
+            (
+              request.auth.uid == memberUid &&
+              (incoming().role == existing().role || incoming().role != 'LEADER' || isGroupLeader(groupId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'vehicleLabel', 'role', 'latitude', 'longitude', 'speedKmh', 'heading', 'batteryPercent', 'online', 'lastSeenAt', 'updatedAt'])
+            ) ||
+            // Leader assigns SWEEPER/MEMBER role
+            (
+              isGroupLeader(groupId) &&
+              incoming().role in ['SWEEPER', 'MEMBER'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isSignedIn() && isValidId(groupId) && isValidId(memberUid) &&
+          (request.auth.uid == memberUid || isGroupLeader(groupId));
+      }
+
+      // --- 4. GROUP CHAT MESSAGES (IMMUTABLE) ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(messageId) && isGroupMember(groupId);
+        allow list: if isSignedIn() && isGroupMember(groupId);
+
+        allow create: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['senderId', 'senderName', 'text', 'kind', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderId', 'senderName', 'text', 'kind', 'createdAt']) &&
+          isValidGroupMessage(incoming()) &&
+          incoming().senderId == request.auth.uid &&
+          isGroupMember(groupId);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(groupId) && isValidId(messageId) &&
+          (existing().senderId == request.auth.uid || isGroupLeader(groupId));
+      }
+
+      // --- 5. DIRECT MESSAGES (STRICT PARTICIPANT ISOLATION) ---
+      match /directMessages/{messageId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(messageId) &&
+          request.auth.uid in existing().participantUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['senderId', 'senderName', 'recipientId', 'recipientName', 'participantUids', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderId', 'senderName', 'recipientId', 'recipientName', 'participantUids', 'text', 'createdAt']) &&
+          isValidDirectMessage(incoming()) &&
+          incoming().senderId == request.auth.uid &&
+          incoming().senderId != incoming().recipientId &&
+          isGroupMember(groupId);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(groupId) && isValidId(messageId) &&
+          existing().senderId == request.auth.uid;
+      }
+
+      // --- 6. EMERGENCY ALARMS (SOS PING) ---
+      match /alarms/{alarmId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(alarmId) && isGroupMember(groupId);
+        allow list: if isSignedIn() && isGroupMember(groupId);
+
+        allow create: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(alarmId) &&
+          incoming().keys().hasAll(['senderId', 'senderName', 'reason', 'note', 'latitude', 'longitude', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['senderId', 'senderName', 'reason', 'note', 'latitude', 'longitude', 'status', 'resolvedByName', 'createdAt', 'updatedAt']) &&
+          isValidConvoyAlarm(incoming()) &&
+          incoming().senderId == request.auth.uid &&
+          incoming().status == 'ACTIVE' &&
+          isGroupMember(groupId);
+
+        allow update: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(alarmId) &&
+          isValidConvoyAlarm(incoming()) &&
+          isGroupMember(groupId) &&
+          existing().status == 'ACTIVE' &&
+          incoming().status == 'RESOLVED' &&
+          incoming().senderId == existing().senderId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByName', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(groupId) && isValidId(alarmId) &&
+          (existing().senderId == request.auth.uid || isGroupLeader(groupId));
+      }
+    }
+  }
+}

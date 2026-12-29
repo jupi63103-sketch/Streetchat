@@ -1,0 +1,88 @@
+name: Build Konvoi Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Pilih tipe build (debug atau release)"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Siapkan google-services.json (jika disimpan di Secrets)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
+      - name: Siapkan gradlew & debug.keystore
+        run: |
+          chmod +x gradlew
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+              echo "debug.keystore dipulihkan dari debug.keystore.base64 (SHA-1 cocok dengan Firebase)."
+            else
+              keytool -genkey -v -keystore debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "debug.keystore sementara dibuat. Tambahkan SHA-1 di log ke Firebase Console agar Google Sign-In aktif:"
+              keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
+            fi
+          fi
+
+      - name: Siapkan Upload Keystore (khusus release)
+        if: ${{ inputs.build_type == 'release' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "ERROR: Secret KEYSTORE_BASE64 belum diatur di GitHub Secrets."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > my-upload-key.jks
+
+      - name: Build Debug APK
+        if: ${{ inputs.build_type != 'release' }}
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Build Release APK
+        if: ${{ inputs.build_type == 'release' }}
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Upload Artifact APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: konvoi-${{ inputs.build_type || 'debug' }}-apk
+          path: app/build/outputs/apk/**/*.apk
+          retention-days: 14

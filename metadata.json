@@ -1,0 +1,6 @@
+{
+  "name": "Konvoi",
+  "description": "Aplikasi pendamping konvoi dan touring real-time dengan pelacakan lokasi grup, obrolan langsung, navigasi, dan alarm darurat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

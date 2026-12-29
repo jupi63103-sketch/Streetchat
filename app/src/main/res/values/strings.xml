@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">Konvoi</string>
+    <string name="app_tagline">Komando touring real-time agar rombongan tetap utuh</string>
+    <string name="sign_in_google">Masuk dengan Google</string>
+    <string name="sign_out">Keluar</string>
+    <string name="auth_security_note">Login diamankan dengan Google Sign-In &amp; Firebase Authentication. Untuk Phone Auth/OTP, aktifkan di Firebase Console.</string>
+    <string name="create_group">Buat Grup Konvoi</string>
+    <string name="join_group">Gabung Kode</string>
+    <string name="nav_map">Peta</string>
+    <string name="nav_members">Anggota</string>
+    <string name="nav_chat">Obrolan</string>
+    <string name="nav_alarm">Darurat</string>
+    <string name="sos_button">SOS</string>
+    <string name="sos_trigger_title">Kirim Alarm Darurat</string>
+    <string name="tracking_on">Lacak Aktif</string>
+    <string name="tracking_off">Mulai Lacak</string>
+    <string name="navigate_destination">Navigasi Titik Kumpul</string>
+    <string name="copy_code">Salin Kode</string>
+    <string name="share_invite">Bagikan Undangan</string>
+    <string name="stop_siren">Matikan Sirine</string>
+    <string name="resolve_alarm">Selesai</string>
+    <string name="notif_channel_tracking">Pelacakan Lokasi Konvoi</string>
+    <string name="notif_channel_alarm">Alarm Darurat Konvoi</string>
+    <string name="error_generic">Terjadi kendala. Silakan coba lagi.</string>
+    <string name="empty_groups_title">Belum ada grup konvoi</string>
+    <string name="empty_groups_hint">Buat ruang touring baru atau masukkan kode undangan 6 karakter dari leader Anda.</string>
+    <string name="empty_chat_title">Mulai koordinasi</string>
+    <string name="empty_chat_hint">Kirim pesan cepat, status jalan, atau koordinat Anda ke seluruh rombongan.</string>
+    <string name="profile_title">Profil Rider</string>
+    <string name="save">Simpan</string>
+    <string name="cancel">Batal</string>
+    <string name="back">Kembali</string>
+</resources>

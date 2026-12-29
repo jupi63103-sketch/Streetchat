@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile for authenticated riders.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "description": "Rider display name (1..60 chars)." },
+        "phone": { "type": "string", "description": "Optional phone number for voice call/WhatsApp fallback." },
+        "vehicleLabel": { "type": "string", "description": "Optional vehicle description and plate." },
+        "avatarInitials": { "type": "string", "description": "Short initials shown in map markers." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["displayName", "createdAt", "updatedAt"]
+    },
+    "ConvoyGroup": {
+      "title": "ConvoyGroup",
+      "description": "Convoy touring group room identified by unique invite code.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Group name (2..60 chars)." },
+        "code": { "type": "string", "description": "Uppercase invite code matching document ID." },
+        "leaderId": { "type": "string", "description": "UID of group leader (immutable)." },
+        "leaderName": { "type": "string", "description": "Display name of group leader." },
+        "destinationName": { "type": "string", "description": "Meeting point or destination label." },
+        "destinationLat": { "type": "number", "description": "Destination latitude (-90..90)." },
+        "destinationLng": { "type": "number", "description": "Destination longitude (-180..180)." },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED"] },
+        "memberUids": { "type": "array", "description": "Bounded list of member UIDs (1..25)." },
+        "memberCount": { "type": "integer", "description": "Count of members in group (1..25)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "leaderId", "leaderName", "destinationName", "destinationLat", "destinationLng", "status", "memberUids", "memberCount", "createdAt", "updatedAt"]
+    },
+    "ConvoyMember": {
+      "title": "ConvoyMember",
+      "description": "Live location telemetry and role of a rider in a convoy group.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["LEADER", "SWEEPER", "MEMBER"] },
+        "phone": { "type": "string" },
+        "vehicleLabel": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "heading": { "type": "number" },
+        "batteryPercent": { "type": "integer" },
+        "online": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "latitude", "longitude", "speedKmh", "heading", "batteryPercent", "online", "lastSeenAt", "updatedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Group chat message inside a convoy room.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "kind": { "type": "string", "enum": ["TEXT", "LOCATION", "ALARM", "SYSTEM"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "text", "kind", "createdAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private 1-on-1 message strictly scoped to two convoy members.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "participantUids": { "type": "array", "description": "Exactly [senderId, recipientId]." },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "recipientId", "recipientName", "participantUids", "text", "createdAt"]
+    },
+    "ConvoyAlarm": {
+      "title": "ConvoyAlarm",
+      "description": "High-priority SOS or lagging rider alarm ping.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "reason": { "type": "string", "enum": ["TERTINGGAL", "MOGOK", "DARURAT", "ISTIRAHAT", "CUSTOM"] },
+        "note": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESOLVED"] },
+        "resolvedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "reason", "note", "latitude", "longitude", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private rider profile and contact info."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/ConvoyGroup" },
+      "description": "Convoy groups indexed by invite code."
+    },
+    "/groups/{groupId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ConvoyMember" },
+      "description": "Real-time member locations and roles within a convoy group."
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Real-time group chat messages."
+    },
+    "/groups/{groupId}/directMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private direct messages between two convoy members."
+    },
+    "/groups/{groupId}/alarms/{alarmId}": {
+      "schema": { "$ref": "#/entities/ConvoyAlarm" },
+      "description": "Real-time emergency alarms and SOS pings."
+    }
+  }
+}

@@ -29,6 +29,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Siapkan google-services.json (jika disimpan di Secrets)
         env:
@@ -36,23 +38,49 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "app/google-services.json ditulis dari GitHub Secret."
+          elif [ -f app/google-services.json ]; then
+            echo "Menggunakan app/google-services.json dari repositori."
+          else
+            echo "PERINGATAN: app/google-services.json tidak ditemukan."
           fi
 
       - name: Siapkan gradlew & debug.keystore
         run: |
-          chmod +x gradlew
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+            echo "Menggunakan Gradle Wrapper (./gradlew)."
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "gradlew atau gradle-wrapper.jar tidak ada; menggunakan gradle 9.3.1."
+          fi
+
           if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-              echo "debug.keystore dipulihkan dari debug.keystore.base64 (SHA-1 cocok dengan Firebase)."
-            else
-              keytool -genkey -v -keystore debug.keystore \
+            DECODED=0
+            if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+              if tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
+                DECODED=1
+                echo "debug.keystore berhasil dipulihkan dari debug.keystore.base64."
+              else
+                rm -f debug.keystore
+              fi
+            fi
+
+            if [ "$DECODED" -eq 0 ]; then
+              keytool -genkey -noprompt -keystore debug.keystore \
                 -storepass android -alias androiddebugkey -keypass android \
                 -keyalg RSA -keysize 2048 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
-              echo "debug.keystore sementara dibuat. Tambahkan SHA-1 di log ke Firebase Console agar Google Sign-In aktif:"
-              keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
+              echo "debug.keystore baru dibuat. Tambahkan SHA-1 berikut ke Firebase Console agar Google Sign-In aktif:"
+              keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
             fi
+          fi
+
+      - name: Terima lisensi Android SDK
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
 
       - name: Siapkan Upload Keystore (khusus release)
@@ -66,11 +94,11 @@ jobs:
             echo "ERROR: Secret KEYSTORE_BASE64 belum diatur di GitHub Secrets."
             exit 1
           fi
-          echo "$KEYSTORE_B64" | base64 -d > my-upload-key.jks
+          echo "$KEYSTORE_B64" | tr -d '\r\n\t ' | base64 -d > my-upload-key.jks
 
       - name: Build Debug APK
         if: ${{ inputs.build_type != 'release' }}
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: $GRADLE_CMD :app:assembleDebug --no-daemon
 
       - name: Build Release APK
         if: ${{ inputs.build_type == 'release' }}
@@ -78,7 +106,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: $GRADLE_CMD :app:assembleRelease --no-daemon
 
       - name: Upload Artifact APK
         uses: actions/upload-artifact@v4

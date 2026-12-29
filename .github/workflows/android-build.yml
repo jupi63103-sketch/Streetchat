@@ -49,6 +49,8 @@ jobs:
           fi
 
       - name: Siapkan gradlew & debug.keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
@@ -59,7 +61,10 @@ jobs:
             echo "gradlew atau gradle-wrapper.jar tidak ada; menggunakan gradle 9.3.1."
           fi
 
-          if [ ! -f debug.keystore ]; then
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            echo "$DEBUG_KEYSTORE_B64" | tr -d '\r\n\t ' | base64 -d > debug.keystore
+            echo "debug.keystore dipulihkan dari GitHub Secret DEBUG_KEYSTORE_BASE64."
+          elif [ ! -f debug.keystore ]; then
             DECODED=0
             if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
               if tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
@@ -75,10 +80,19 @@ jobs:
                 -storepass android -alias androiddebugkey -keypass android \
                 -keyalg RSA -keysize 2048 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
-              echo "debug.keystore baru dibuat. Tambahkan SHA-1 berikut ke Firebase Console agar Google Sign-In aktif:"
-              keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+              echo "debug.keystore baru dibuat."
             fi
           fi
+
+          FINGERPRINTS=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true)
+          echo "$FINGERPRINTS"
+          {
+            echo "### Fingerprint Penandatanganan Debug APK"
+            echo '```text'
+            echo "$FINGERPRINTS"
+            echo '```'
+            echo "Pastikan SHA-1 & SHA-256 di atas terdaftar di Firebase Console → Project Settings → Your apps → Android (\`com.aistudio.konvoi.qvrtxp\`)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Terima lisensi Android SDK
         run: |

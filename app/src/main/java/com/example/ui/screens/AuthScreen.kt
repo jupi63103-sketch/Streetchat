@@ -214,6 +214,7 @@ fun AuthScreen(
                             scope = scope,
                             onAuthCancelled = {
                                 isLoading = false
+                                errorMessage = "Login Google dibatalkan atau gagal verifikasi. Jika langsung kembali tanpa memilih akun, pastikan SHA-1 APK sudah terdaftar di Firebase Console."
                             }
                         )
                     },

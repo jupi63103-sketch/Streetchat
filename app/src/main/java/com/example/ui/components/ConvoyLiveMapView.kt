@@ -117,6 +117,7 @@ fun ConvoyLiveMapView(
             isVerticalMapRepetitionEnabled = false
             controller.setZoom(15.0)
             controller.setCenter(GeoPoint(myLocation.first, myLocation.second))
+            onResume()
         }
     }
 
@@ -423,7 +424,7 @@ private fun configureOsmdroid(context: Context) {
     val tileDir = File(osmDir, "tiles").apply { mkdirs() }
     config.osmdroidBasePath = osmDir
     config.osmdroidTileCache = tileDir
-    config.userAgentValue = "${context.packageName}/1.0"
+    config.userAgentValue = "KonvoiTouringApp/1.1 (${context.packageName})"
 }
 
 private fun isValidCoord(lat: Double, lng: Double): Boolean =

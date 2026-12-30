@@ -24,14 +24,18 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GpsFixed
@@ -90,10 +94,12 @@ import com.example.data.MemberRole
 import com.example.data.MessageKind
 import com.example.data.POPULAR_TOURING_DESTINATIONS
 import com.example.data.UiState
-import com.example.ui.components.ConvoyRadarCanvas
+import com.example.ui.components.ConvoyLiveMapView
+import com.example.ui.components.MapFocusRequest
 import com.example.ui.theme.CockpitBorder
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.OfflineSlate
 import com.example.ui.theme.OnlineEmerald
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SirenRed
@@ -245,18 +251,7 @@ fun ConvoyRoomScreen(
                     }
                 }
             },
-            floatingActionButton = {
-                if (selectedTab == RoomTab.MAP && group != null) {
-                    ExtendedFloatingActionButton(
-                        onClick = { showSosDialog = true },
-                        containerColor = SirenRed,
-                        contentColor = Color.White,
-                        icon = { Icon(Icons.Filled.Warning, contentDescription = null) },
-                        text = { Text("SOS DARURAT", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("map_sos_fab")
-                    )
-                }
-            }
+            floatingActionButton = { }
         ) { padding ->
             Row(
                 modifier = Modifier
@@ -353,6 +348,9 @@ fun ConvoyRoomScreen(
                                     isLeader = isLeader,
                                     selectedMemberUid = selectedMemberUid,
                                     onSelectMember = { selectedMemberUid = it.uid },
+                                    onClearSelection = { selectedMemberUid = null },
+                                    onToggleTracking = onToggleTracking,
+                                    onOpenSos = { showSosDialog = true },
                                     onEditDestination = { if (isLeader) showDestinationDialog = true else openGoogleMapsNav(context, group.destinationLat, group.destinationLng, group.destinationName) },
                                     onNavigateTo = { lat, lng, label -> openGoogleMapsNav(context, lat, lng, label) },
                                     onCallMember = { member -> openDialer(context, member.phone, onNotify) },
@@ -475,11 +473,17 @@ private fun MapTabContent(
     isLeader: Boolean,
     selectedMemberUid: String?,
     onSelectMember: (ConvoyMember) -> Unit,
+    onClearSelection: () -> Unit,
+    onToggleTracking: () -> Unit,
+    onOpenSos: () -> Unit,
     onEditDestination: () -> Unit,
     onNavigateTo: (Double, Double, String) -> Unit,
     onCallMember: (ConvoyMember) -> Unit,
     onDmMember: (ConvoyMember) -> Unit
 ) {
+    var focusRequest by remember { mutableStateOf<MapFocusRequest?>(null) }
+    var focusCounter by remember { mutableIntStateOf(0) }
+
     val selectedMember = members.firstOrNull { it.uid == selectedMemberUid && it.uid != currentUserId }
     val destDistance = GeoMath.distanceMeters(
         myLocation.first, myLocation.second,
@@ -498,194 +502,391 @@ private fun MapTabContent(
             .maxByOrNull { it.second }
     }
     val onlineCount = members.count { it.online }
+    val alarmingUids = remember(activeAlarms) { activeAlarms.map { it.senderId }.toSet() }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Telemetry Ribbon
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            TelemetryTile(
-                label = "KECEPATAN",
-                value = "${mySpeedKmh.toInt()} km/j",
-                accent = TelemetryCyan,
-                modifier = Modifier.weight(1f)
-            )
-            TelemetryTile(
-                label = "ONLINE",
-                value = "$onlineCount/${members.size}",
-                accent = OnlineEmerald,
-                modifier = Modifier.weight(1f)
-            )
-            TelemetryTile(
-                label = "TUJUAN • $etaLabel",
-                value = GeoMath.formatDistance(destDistance),
-                accent = SignalAmber,
-                modifier = Modifier.weight(1f)
-            )
-        }
+    fun focusOn(lat: Double, lng: Double, zoom: Double = 16.5) {
+        focusCounter += 1
+        focusRequest = MapFocusRequest(lat, lng, zoom, focusCounter.toLong())
+    }
 
-        // Anti-Tertinggal Warning Pill when a rider falls > 1.5 km away
-        AnimatedVisibility(visible = laggingMember != null) {
-            val (rider, distMeters) = laggingMember ?: return@AnimatedVisibility
-            Surface(
-                color = com.example.ui.theme.WarningOrange.copy(alpha = 0.18f),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, com.example.ui.theme.WarningOrange, RoundedCornerShape(14.dp))
-                    .clickable { onSelectMember(rider) }
-                    .testTag("lagging_rider_banner")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = Icons.Filled.Warning,
-                            contentDescription = null,
-                            tint = com.example.ui.theme.WarningOrange,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "${rider.displayName} berjarak ${GeoMath.formatDistance(distMeters)}!",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = com.example.ui.theme.WarningOrange,
-                            maxLines = 1
-                        )
-                    }
-                    Row {
-                        IconButton(onClick = { onCallMember(rider) }) {
-                            Icon(Icons.Filled.Call, contentDescription = "Telepon rider tertinggal", tint = OnlineEmerald, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(onClick = { onNavigateTo(rider.latitude, rider.longitude, rider.displayName) }) {
-                            Icon(Icons.Filled.Directions, contentDescription = "Cek arah rider tertinggal", tint = SignalAmber, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Interactive Live Radar Canvas
-        ConvoyRadarCanvas(
-            group = group,
-            members = members,
-            activeAlarms = activeAlarms,
-            currentUserId = currentUserId,
-            myLocation = myLocation,
-            selectedMemberUid = selectedMemberUid,
-            onSelectMember = onSelectMember,
-            onSelectDestination = onEditDestination,
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Spacious full-bleed interactive OpenStreetMap (WhatsApp Live Location style)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-        )
-
-        // Selected Member Quick Action Card or Destination Card
-        if (selectedMember != null) {
-            val dist = GeoMath.distanceMeters(
-                myLocation.first, myLocation.second,
-                selectedMember.latitude, selectedMember.longitude
+        ) {
+            ConvoyLiveMapView(
+                group = group,
+                members = members,
+                activeAlarms = activeAlarms,
+                currentUserId = currentUserId,
+                myLocation = myLocation,
+                selectedMemberUid = selectedMemberUid,
+                focusRequest = focusRequest,
+                onSelectMember = { member ->
+                    onSelectMember(member)
+                },
+                onClearSelection = onClearSelection,
+                onSelectDestination = onEditDestination,
+                modifier = Modifier.fillMaxSize()
             )
-            Surface(
-                color = CockpitCard,
-                shape = RoundedCornerShape(18.dp),
+
+            // Floating Top Telemetry Ribbon + Warning Pills
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .border(1.dp, CockpitBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.padding(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${selectedMember.displayName} • ${selectedMember.safeRole.labelId}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${GeoMath.formatDistance(dist)} • ${selectedMember.speedKmh.toInt()} km/j • Baterai ${selectedMember.safeBattery}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    TelemetryTile(
+                        label = "KECEPATAN",
+                        value = "${mySpeedKmh.toInt()} km/j",
+                        accent = TelemetryCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TelemetryTile(
+                        label = "LIVE",
+                        value = "$onlineCount/${members.size}",
+                        accent = OnlineEmerald,
+                        modifier = Modifier.weight(0.85f)
+                    )
+                    TelemetryTile(
+                        label = "TUJUAN • $etaLabel",
+                        value = GeoMath.formatDistance(destDistance),
+                        accent = SignalAmber,
+                        modifier = Modifier.weight(1.15f)
+                    )
+                }
+
+                // GPS standby prompt pill so users immediately know how to share live location
+                AnimatedVisibility(visible = !isTrackingActive) {
+                    Surface(
+                        color = ObsidianBg.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, OnlineEmerald.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                            .clickable(onClick = onToggleTracking)
+                            .testTag("start_live_location_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = Icons.Filled.GpsOff,
+                                    contentDescription = null,
+                                    tint = SignalAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Lokasi live Anda belum aktif",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                text = "MULAI BAGIKAN",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = OnlineEmerald
+                            )
+                        }
                     }
-                    Row {
-                        IconButton(onClick = { onCallMember(selectedMember) }) {
-                            Icon(Icons.Filled.Call, contentDescription = "Telepon", tint = OnlineEmerald)
-                        }
-                        IconButton(onClick = { onDmMember(selectedMember) }) {
-                            Icon(Icons.Filled.Forum, contentDescription = "DM", tint = TelemetryCyan)
-                        }
-                        IconButton(onClick = { onNavigateTo(selectedMember.latitude, selectedMember.longitude, selectedMember.displayName) }) {
-                            Icon(Icons.Filled.Directions, contentDescription = "Navigasi ke anggota", tint = SignalAmber)
+                }
+
+                // Anti-Tertinggal Warning Pill when a rider falls > 1.5 km away
+                AnimatedVisibility(visible = laggingMember != null) {
+                    val (rider, distMeters) = laggingMember ?: return@AnimatedVisibility
+                    Surface(
+                        color = ObsidianBg.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, com.example.ui.theme.WarningOrange, RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSelectMember(rider)
+                                focusOn(rider.latitude, rider.longitude, 15.8)
+                            }
+                            .testTag("lagging_rider_banner")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = com.example.ui.theme.WarningOrange,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "${rider.displayName} berjarak ${GeoMath.formatDistance(distMeters)}!",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = com.example.ui.theme.WarningOrange,
+                                    maxLines = 1
+                                )
+                            }
+                            Row {
+                                IconButton(onClick = { onCallMember(rider) }) {
+                                    Icon(Icons.Filled.Call, contentDescription = "Telepon rider tertinggal", tint = OnlineEmerald, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { onNavigateTo(rider.latitude, rider.longitude, rider.displayName) }) {
+                                    Icon(Icons.Filled.Directions, contentDescription = "Cek arah rider tertinggal", tint = SignalAmber, modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
                 }
             }
-        } else {
-            Surface(
-                color = CockpitCard,
-                shape = RoundedCornerShape(18.dp),
+
+            // Compact SOS Button anchored cleanly above bottom sheet on bottom-end
+            ExtendedFloatingActionButton(
+                onClick = onOpenSos,
+                containerColor = SirenRed,
+                contentColor = Color.White,
+                icon = { Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                text = { Text("SOS", fontWeight = FontWeight.Bold) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 12.dp)
+                    .testTag("map_sos_fab")
+            )
+        }
+
+        // WhatsApp Live Location-style Bottom Panel: Member Strip + Selected Card / Destination
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, CockpitBorder, RoundedCornerShape(18.dp))
+                    .padding(top = 10.dp, bottom = 12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                // Horizontal live member chips — tap any rider to pan map straight to them
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .background(SignalAmber.copy(alpha = 0.16f), CircleShape)
-                        ) {
-                            Icon(Icons.Filled.Flag, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(20.dp))
+                    val ordered = members.sortedWith(
+                        compareByDescending<ConvoyMember> { alarmingUids.contains(it.uid) }
+                            .thenByDescending { it.uid == currentUserId }
+                            .thenByDescending { it.safeRole == MemberRole.LEADER }
+                            .thenByDescending { it.online }
+                    )
+                    items(ordered, key = { it.uid }) { member ->
+                        val isMe = member.uid == currentUserId
+                        val isAlarm = alarmingUids.contains(member.uid)
+                        val isSelected = selectedMemberUid == member.uid
+                        val lat = if (isMe) myLocation.first else member.latitude
+                        val lng = if (isMe) myLocation.second else member.longitude
+                        val dist = if (isMe) 0.0 else GeoMath.distanceMeters(
+                            myLocation.first, myLocation.second, lat, lng
+                        )
+                        val chipAccent = when {
+                            isAlarm -> SirenRed
+                            member.safeRole == MemberRole.LEADER -> SignalAmber
+                            member.safeRole == MemberRole.SWEEPER -> TelemetryCyan
+                            member.online -> OnlineEmerald
+                            else -> OfflineSlate
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = group.destinationName.ifBlank { "Titik Kumpul" },
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = if (isTrackingActive) "GPS aktif • tap pin untuk ubah" else "GPS standby • ketuk ikon GPS di atas",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isTrackingActive) OnlineEmerald else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Surface(
+                            color = if (isSelected) chipAccent.copy(alpha = 0.20f) else CockpitCard,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .border(
+                                    width = if (isSelected || isAlarm) 1.5.dp else 1.dp,
+                                    color = if (isSelected || isAlarm) chipAccent else CockpitBorder,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    if (!isMe) onSelectMember(member) else onClearSelection()
+                                    focusOn(lat, lng, 16.5)
+                                }
+                                .testTag("live_chip_${member.uid}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .background(chipAccent, CircleShape)
+                                ) {
+                                    Text(
+                                        text = if (isAlarm) "!" else GeoMath.initialsOf(member.displayName),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (chipAccent == SignalAmber || chipAccent == TelemetryCyan) ObsidianBg else Color.White
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = if (isMe) "Anda" else member.displayName.substringBefore(" "),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = when {
+                                            isAlarm -> "DARURAT!"
+                                            isMe -> "${mySpeedKmh.toInt()} km/j"
+                                            else -> GeoMath.formatDistance(dist)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isAlarm) SirenRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = { onNavigateTo(group.destinationLat, group.destinationLng, group.destinationName) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SignalAmber, contentColor = ObsidianBg),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("nav_to_destination_button")
-                    ) {
-                        Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Rute", fontWeight = FontWeight.Bold)
+                }
+
+                // Selected Member Quick Action Card OR Destination Card
+                Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                    if (selectedMember != null) {
+                        val dist = GeoMath.distanceMeters(
+                            myLocation.first, myLocation.second,
+                            selectedMember.latitude, selectedMember.longitude
+                        )
+                        Surface(
+                            color = CockpitCard,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, CockpitBorder, RoundedCornerShape(16.dp))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${selectedMember.displayName} • ${selectedMember.safeRole.labelId}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "${GeoMath.formatDistance(dist)} • ${selectedMember.speedKmh.toInt()} km/j • Baterai ${selectedMember.safeBattery}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                Row {
+                                    IconButton(onClick = { onCallMember(selectedMember) }) {
+                                        Icon(Icons.Filled.Call, contentDescription = "Telepon", tint = OnlineEmerald, modifier = Modifier.size(20.dp))
+                                    }
+                                    IconButton(onClick = { onDmMember(selectedMember) }) {
+                                        Icon(Icons.Filled.Forum, contentDescription = "DM", tint = TelemetryCyan, modifier = Modifier.size(20.dp))
+                                    }
+                                    IconButton(onClick = { onNavigateTo(selectedMember.latitude, selectedMember.longitude, selectedMember.displayName) }) {
+                                        Icon(Icons.Filled.Directions, contentDescription = "Navigasi ke anggota", tint = SignalAmber, modifier = Modifier.size(20.dp))
+                                    }
+                                    IconButton(onClick = onClearSelection) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Tutup kartu anggota", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = CockpitCard,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, CockpitBorder, RoundedCornerShape(16.dp))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable(onClick = {
+                                            focusOn(group.destinationLat, group.destinationLng, 15.5)
+                                        })
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .background(SignalAmber.copy(alpha = 0.16f), CircleShape)
+                                    ) {
+                                        Icon(Icons.Filled.Flag, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(19.dp))
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = group.destinationName.ifBlank { "Titik Kumpul" },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = if (isTrackingActive) "Berbagi lokasi aktif • ketuk untuk lihat tujuan" else "GPS standby • ketuk 'MULAI BAGIKAN' di peta",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isTrackingActive) OnlineEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (isLeader) {
+                                    IconButton(onClick = onEditDestination, modifier = Modifier.testTag("edit_destination_button")) {
+                                        Icon(
+                                            imageVector = Icons.Filled.EditLocationAlt,
+                                            contentDescription = "Ubah titik kumpul",
+                                            tint = TelemetryCyan,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = { onNavigateTo(group.destinationLat, group.destinationLng, group.destinationName) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SignalAmber, contentColor = ObsidianBg),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("nav_to_destination_button")
+                                ) {
+                                    Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Rute", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-
-        // Bottom padding so FAB never covers destination action
-        Spacer(Modifier.height(64.dp))
     }
 }
 
@@ -697,13 +898,14 @@ private fun TelemetryTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = CockpitCard,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier.border(1.dp, CockpitBorder, RoundedCornerShape(14.dp))
+        color = ObsidianBg.copy(alpha = 0.88f),
+        shape = RoundedCornerShape(12.dp),
+        shadowElevation = 4.dp,
+        modifier = modifier.border(1.dp, CockpitBorder.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(2.dp))
+        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5E1), maxLines = 1)
+            Spacer(Modifier.height(1.dp))
             Text(text = value, style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }

@@ -128,7 +128,7 @@ fun MembersTabContent(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Bagikan agar anggota baru langsung muncul di radar.",
+                            text = "Bagikan agar anggota baru langsung muncul di peta live.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

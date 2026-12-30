@@ -172,7 +172,7 @@ fun AuthScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FeaturePill(Icons.Filled.LocationOn, "Radar GPS Live", TelemetryCyan)
+                    FeaturePill(Icons.Filled.LocationOn, "Peta GPS Live", TelemetryCyan)
                     FeaturePill(Icons.Filled.Forum, "Chat & DM Privat", SignalAmber)
                     FeaturePill(Icons.Filled.Warning, "Alarm Sirine SOS", SirenRed)
                 }
